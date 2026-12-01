@@ -54,7 +54,7 @@
 | I want to | Go to |
 |---|---|
 | **Buy a kit or a built robot** | [source-robotics.com](https://source-robotics.com) |
-| **Build my own** | [BOM](BOM/) · [print files](STL/) · [print table](Print%20table/) · [building instructions](Building%20instructions/) · [build guide](https://docs.source-robotics.com/PAROL-docs/latest/build/) |
+| **Build my own** | [BOM](BOM/) · [print files](STL/) · [print table](Print%20table/) · [building instructions](Building%20instructions/) · [build guide](https://docs.source-robotics.com/PAROL-docs/latest/build/) · [Youtube assembly guide](https://youtube.com/playlist?list=PLSueoDrBt5MMTL9O8qAWZiJrNIf8-29Qz&si=zenJnXpdX_KwfcyM) |
 | **Set it up and make it move** | [Quick start](https://docs.source-robotics.com/PAROL-docs/latest/quick-start/) · [control board firmware](PAROL6%20control%20board%20main%20software/) |
 | **Program it** | [Commander software](https://github.com/Source-Robotics/PAROL-commander-software) ([tested PCs](https://github.com/Source-Robotics/PAROL-commander-software/blob/main/confirmed_working_systems.md)) · [Waldo Commander](https://github.com/Jepson2k/Waldo-Commander) (community) · [Python API](https://github.com/PCrnjak/PAROL6-python-API) ([legacy](https://github.com/PCrnjak/PAROL6-python-API-Alvar)) · [ROS 2 and MoveIt](https://github.com/Source-Robotics/PAROL6-ROS2-MOVEIT) |
 | **Simulate it** | [URDF and MuJoCo models](parol6_description/) |
