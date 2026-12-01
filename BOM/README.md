@@ -39,7 +39,7 @@ Most items have links where you can buy the item. Many of them are affiliate lin
 | Name | Type | Quantity | Description | Link | ALT link | Reference Image |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | Gearbox 20:1 | Nema 17 20:1 | 2 | EG precision planetary (amazon.de: MGL series) | [Link](https://www.omc-stepperonline.com/eg-series-planetary-gearbox-gear-ratio-20-1-backlash-20-arc-min-for-nema-17-stepper-motor-eg17-g20?tracking=6543849d6ff69) | [Alt Link](https://s.click.aliexpress.com/e/_oEhMNU5)<br>[amazon.de](https://www.amazon.de/dp/B0DZH424BW?tag=sourcerobotic-20)<br>[amazon.com](https://www.amazon.com/dp/B0FHHW1F3K?tag=sourcerobotic-20) | [Link](BOM%20reference%20images/stepper%2020_1.jpg) |
-| Gearbox 10:1 | Nema 17 10:1 | 1 | EG precision planetary (amazon.de: MG series) | [Link](https://www.omc-stepperonline.com/eg-series-planetary-gearbox-gear-ratio-10-1-backlash-15-arc-min-for-nema-17-stepper-motor-eg17-g10?tracking=6543849d6ff69) | [Alt Link](https://s.click.aliexpress.com/e/_oEhMNU5)<br>[amazon.de](https://www.amazon.de/dp/B0BPGV5N18?tag=sourcerobotic-20)<br>[amazon.com](https://www.amazon.com/dp/B0FHHV22HD?tag=sourcerobotic-20) | [Link](BOM%20reference%20images/stepper%2010_1.jpg) |
+| Gearbox 10:1 | Nema 17 10:1 | 1 | EG precision planetary | [Link](https://www.omc-stepperonline.com/eg-series-planetary-gearbox-gear-ratio-10-1-backlash-15-arc-min-for-nema-17-stepper-motor-eg17-g10?tracking=6543849d6ff69) | [Alt Link](https://s.click.aliexpress.com/e/_oEhMNU5)<br>[amazon.de](https://www.amazon.de/s?k=Nema+17+Planetary+Gear+10%3A1&i=industrial&tag=sourcerobotic-20)<br>[amazon.com](https://www.amazon.com/dp/B0FHHV22HD?tag=sourcerobotic-20) | [Link](BOM%20reference%20images/stepper%2010_1.jpg) |
 
 ---
 
@@ -126,11 +126,14 @@ Most items have links where you can buy the item. Many of them are affiliate lin
 
 ## Vacuum gripper
 
+> [!NOTE]
+> Any combination of suction cup and vacuum generator can work: the parts below are the ones we used. Choose what your build needs.
+
 | Name | Type | Quantity | Description | Link | ALT link | Reference Image |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Suction cup gripper | | 1 | | [Link](https://s.click.aliexpress.com/e/_c3bSPdVZ) | | [Link](BOM%20reference%20images/Suction%20cup%20gripper.jpg) |
-| Vacuum generator | | 1 | | [Link](https://s.click.aliexpress.com/e/_c2zw8dHh) | | [Link](BOM%20reference%20images/Vacuum%20generator.jpg) |
-| 4mm to 6mm coupler | | 1 | | [Link](https://s.click.aliexpress.com/e/_c3wvdY99) | | [Link](BOM%20reference%20images/Pneumatic%20coupler%204%20to%206%20mm.jpg) |
+| Suction cup gripper | | 1 | Spring buffered, threaded stem up to 12 mm (the holder's hole) | [Link](https://s.click.aliexpress.com/e/_c3bSPdVZ) | | [Link](BOM%20reference%20images/Suction%20cup%20gripper.jpg) |
+| Vacuum generator | | 1 | Inline, push-in fittings for 6 mm tube | [Link](https://s.click.aliexpress.com/e/_c2zw8dHh) | | [Link](BOM%20reference%20images/Vacuum%20generator.jpg) |
+| 4mm to 6mm coupler | | 1 | Push-in reducer, 4 mm to 6 mm tube | [Link](https://s.click.aliexpress.com/e/_c3wvdY99) | | [Link](BOM%20reference%20images/Pneumatic%20coupler%204%20to%206%20mm.jpg) |
 
 ---
 
@@ -141,6 +144,6 @@ Most items have links where you can buy the item. Many of them are affiliate lin
 
 | Name | Type | Quantity | Description | Link | ALT link | Reference Image |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| J1 turret dowel pin | Dowel pin 4 x 18 mm | 3 | Solid cylindrical, stainless or hardened steel | [Link](https://www.aliexpress.com/item/1005009401701158.html) | | [Link](BOM%20reference%20images/Dowel%20pin.jpg) |
-| Upper arm dowel pin | Dowel pin 6 x 22 mm | 4 | Solid cylindrical, stainless or hardened steel | [Link](https://www.aliexpress.com/item/1005009401701158.html) | | [Link](BOM%20reference%20images/Dowel%20pin.jpg) |
+| J1 turret dowel pin | Dowel pin 4 x 18 mm | 3 | Solid cylindrical, stainless or hardened steel | [Link](https://s.click.aliexpress.com/e/_c4nKYqdJ) | | [Link](BOM%20reference%20images/Dowel%20pin.jpg) |
+| Upper arm dowel pin | Dowel pin 6 x 22 mm | 4 | Solid cylindrical, stainless or hardened steel | [Link](https://s.click.aliexpress.com/e/_c4nKYqdJ) | | [Link](BOM%20reference%20images/Dowel%20pin.jpg) |
 | Two part epoxy | Epoxy adhesive | 1 | 1:1 mix, slow setting | [Link](https://www.aliexpress.com/item/1005012397836514.html) | | |
