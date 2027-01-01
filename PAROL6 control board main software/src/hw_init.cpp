@@ -60,6 +60,10 @@ void Init_Digital_Outputs(void){
     pinMode(SELECT6, OUTPUT);
     pinMode(FLASH_SELECT, OUTPUT);
 
+    // estop-react: nivel definido ANTES de que el pin salga. LOW = drivers
+    // habilitados (par de retención); el ODR de reset ya vale 0, así que no
+    // hay glitch hacia freewheel tras un reset del MCU.
+    digitalWrite(GLOBAL_ENABLE, LOW);
     pinMode(GLOBAL_ENABLE, OUTPUT);
 
 

@@ -24,6 +24,7 @@
 #include "motor_init.h"
 #include "CAN.h"
 #include "coms_CAN.h"
+#include "safety.h"
 
 // HardwareSerial Serial2(USART2); // compiles
 #define Serial SerialUSB
@@ -141,9 +142,32 @@ void Pack_data_TEST();
 void Get_data();
 void reset_homing();
 void Handle_gripper();
+void Safety_tick();
+
+// ---- Rama estop-react: pegue del supervisor de seguridad (safety.h) ----
+static parol6::SafetyState g_safety;
+static parol6::SafetyInput g_safety_in;
+static parol6::SafetyOutput g_safety_out;
+static bool g_frame_received = false;    // trama válida del PC en esta vuelta
+static uint32_t g_last_thermal_ms = 0;   // última lectura SPI de temperatura
+static uint8_t g_thermal_joint = 0;      // eje en turno (uno cada 250 ms)
+static uint32_t g_last_vbus_ms = 0;
+static int g_vbus_mv = 24000;
+// driver[] sigue el mismo orden que Joint[i].SELECT (motor_init.cpp: SELECT1,
+// SELECT6, SELECT5, SELECT4, SELECT2, SELECT3): driver[i] ES el chip del eje i.
+static const uint8_t DRIVER_OF_JOINT[6] = {0, 1, 2, 3, 4, 5};
+__attribute__((used)) static const char fw_version[] = FW_VERSION_STRING;
 
 void setup()
 {
+  // estop-react: estado definido del ENABLE de drivers desde la 1.ª instrucción
+  // (pull-down = LOW = drivers habilitados, par de retención, sin freewheel)
+  // y supervisor de seguridad en estado de arranque: disabled = 1.
+  pinMode(GLOBAL_ENABLE, INPUT_PULLDOWN);
+  parol6::safety_init(&g_safety);
+  // Fuerza a que la cadena de versión quede en el binario (el linker la
+  // descartaría por no estar referenciada): `strings firmware.bin | grep estop-react`
+  (void)*(volatile const char *)fw_version;
 
   /// Init Joint sturctures
   Init_Joint_1(&Joint[0]);
@@ -163,8 +187,10 @@ void setup()
   // enable supply pin
   digitalWrite(SUPPLY_ON_OFF, HIGH);
 
-  // Disable all stepper drivers with hardware enable pin
-  digitalWrite(GLOBAL_ENABLE, HIGH);
+  // estop-react: los drivers ya están HABILITADOS con nivel definido desde
+  // Init_Digital_Outputs(); no se deshabilitan durante la init para que el
+  // brazo no quede en freewheel tras un reset del MCU. La configuración de
+  // corriente llega en Init_motor_drivers(), justo debajo.
 // Delay so you can catch serial
 #if (DEBUG > 0)
   delay(3000);
@@ -230,6 +256,96 @@ void setup()
   Setup_CAN_bus();
 }
 
+/// @brief  Una vuelta del supervisor de seguridad (rama estop-react): lee la
+/// seta, los LIMIT, la temperatura por SPI y la tensión del bus, decide y
+/// aplica la velocidad. Se llama al principio de loop(): también corre durante
+/// el homing (máquina de estados no bloqueante).
+void Safety_tick()
+{
+  parol6::SafetyInput &si = g_safety_in;
+  uint32_t now = HAL_GetTick();
+  si.now_ms = now;
+  si.loop_closed = (digitalRead(ESTOP) == ESTOP_CLOSED_LEVEL);  // en vivo, cada vuelta
+  si.frame_received = g_frame_received;
+  si.command = (uint8_t)PAROL6.command;
+  for (int i = 0; i < 6; i++)
+  {
+    // Lo que pide la orden en esta vuelta. Durante el homing no se toman órdenes.
+    int32_t want = 0;
+    if (home_command != 1)
+    {
+      if (PAROL6.command == 123 || PAROL6.command == 160)
+      {
+        want = (int32_t)Joint[i].commanded_velocity;
+      }
+      else if (PAROL6.command == 156)
+      {
+        int speed_set = int(((Joint[i].commanded_position - Joint[i].position) / 0.01));
+        speed_set = int(((Joint[i].commanded_velocity + speed_set) / 2));
+        want = speed_set;
+      }
+    }
+    si.desired_speed[i] = want;
+    si.current_speed[i] = (int32_t)stepper[i].speed();
+    si.limit_hit[i] = (digitalRead(Joint[i].LIMIT) == Joint[i].limit_switch_trigger);
+  }
+  bool all_homed = true;
+  for (int i = 0; i < 6; i++)
+    if (Joint[i].homed == 0) all_homed = false;
+  si.all_homed = all_homed;
+
+  // Temperatura de los TMC5160 por SPI: un eje cada 250 ms (barrido completo 1,5 s)
+  if ((now - g_last_thermal_ms) >= 250)
+  {
+    g_last_thermal_ms = now;
+    uint8_t j = g_thermal_joint;
+    g_thermal_joint = (uint8_t)((g_thermal_joint + 1) % 6);
+    TMC5160Stepper &d = driver[DRIVER_OF_JOINT[j]];
+    Joint[j].temperature_warrning = d.otpw() ? 1 : 0;  // prealarma (~120 °C)
+    Joint[j].temperature_error = d.ot() ? 1 : 0;       // corte del driver (~136 °C)
+  }
+  bool hot = false, warm = false;
+  for (int i = 0; i < 6; i++)
+  {
+    if (Joint[i].temperature_error) hot = true;
+    if (Joint[i].temperature_warrning) warm = true;
+  }
+  si.any_overtemp = hot;
+  si.any_prewarn = warm;
+
+  // Tensión del bus cada 100 ms (la conversión ADC bloquea ~1 ms)
+  if ((now - g_last_vbus_ms) >= 100)
+  {
+    g_last_vbus_ms = now;
+    g_vbus_mv = BUS_voltage();
+  }
+  si.vbus_mv = (uint16_t)(g_vbus_mv < 0 ? 0 : g_vbus_mv);
+
+  parol6::safety_update(&g_safety, &si, &g_safety_out);
+  g_frame_received = false;
+
+  PAROL6.disabled = g_safety_out.disabled ? 1 : 0;
+  PAROL6.Estop = si.loop_closed ? 1 : 0;
+  PAROL6.timeout_error = (int)g_safety_out.fault;  // byte 42: causa de parada (100 = OK, valor histórico)
+  if (g_safety_out.disabled)
+    home_command = 0;                 // parada: el homing en curso se aborta (reset_homing al rearmar)
+  if (g_safety_out.enable_accepted)
+    reset_homing();
+  if (g_safety_out.clear_homed)  // traba post-seta: la API oficial verá «sin referenciar»
+    for (int i = 0; i < 6; i++)
+      Joint[i].homed = 0;
+
+  // Aplica la velocidad decidida. Durante el homing mueven los steppers home_all().
+  if (home_command != 1)
+  {
+    for (int i = 0; i < 6; i++)
+    {
+      stepper[i].setSpeed(g_safety_out.applied_speed[i]);
+      stepper[i].runSpeed();
+    }
+  }
+}
+
 void loop()
 {
 
@@ -244,6 +360,7 @@ void loop()
   */
 
   Power_switch_managment();
+  Safety_tick();  // estop-react: seta, watchdog, LIMIT, térmica, 24 V
   static uint32_t last_time = 0;
   int ms = HAL_GetTick();
 
@@ -254,7 +371,7 @@ void loop()
 
   /// Robot repetability
 
-  if (PAROL6.command == 69)
+  if (PAROL6.command == 69 && g_safety_out.home_allowed)  // estop-react: nada fuera del supervisor
   {
     if (setup_var == 0)
     {
@@ -340,29 +457,20 @@ void loop()
     setup_var = 0;
     move1 = 0;
     move2 = 0;
-    if (home_command == 0)
-    {
-      for (int i = 0; i < 6; i++)
-      {
-        stepper[i].setSpeed(Joint[i].commanded_velocity);
-        //  provjera da li smo na većim pozicijama, ako da baci error
-      }
-    }
+    // estop-react: la velocidad la fija el supervisor (Safety_tick -> applied_speed = 0 en IDLE)
   }
 
-  /// Enable robot
+  /// Enable robot: lo decide el supervisor en Safety_tick (sólo con lazo de
+  /// seta cerrado y estable); si lo acepta, ahí se reinicia el homing.
   if (PAROL6.command == 101)
   {
-    reset_homing();
     home_command = 0;
-    PAROL6.disabled = 0;
   }
 
-  /// Disable robot
+  /// Disable robot: lo aplica el supervisor en Safety_tick
   if (PAROL6.command == 102)
   {
     home_command = 0;
-    PAROL6.disabled = 1;
   }
 
   /// Clear error
@@ -380,14 +488,7 @@ void loop()
     {
       home_command = 1;
       homed = 0;
-      if (homed == 0)
-      {
-        home_all();
-      }
-      else
-      {
-        home_command = 0;
-      }
+      home_all();
     }
     else if (PAROL6.command == 255 && home_command == 1)
     {
@@ -401,41 +502,12 @@ void loop()
       }
     }
 
-    /// JOG
-    if (PAROL6.command == 123)
+    /// JOG (123), GO2POSITION (156) y RESCUE (160): los aplica el supervisor en
+    /// Safety_tick (applied_speed): traba post-seta, corte por LIMIT y watchdog
+    /// de comms. El firmware ya no finge `homed` al recibir un JOG.
+    if (PAROL6.command == 123 || PAROL6.command == 156 || PAROL6.command == 160)
     {
       home_command = 0;
-      homed = 1;
-      for (int i = 0; i < 6; i++)
-      {
-        stepper[i].setSpeed(Joint[i].commanded_velocity);
-        stepper[i].runSpeed();
-      }
-      // Joint[i].speed = Joint[i].commanded_velocity;
-      //  provjera da li smo na većim pozicijama, ako da baci error
-
-      /// Pročitaj koji je od joint speeds nije nula i miči taj joint tom brzinom
-      // If (current position != commanded) // ovo vrijedi za one position command tip naredbe
-      // Set speed
-      // Run speed
-      // Dummy data sets sppeds to zero
-    }
-
-    /// GO 2 POSITION
-    /// Input is needed position and speed
-    if (PAROL6.command == 156)
-    {
-      home_command = 0;
-      homed = 1;
-
-      for (int i = 0; i < 6; i++)
-      {
-
-        int speed_set = int(((Joint[i].commanded_position - Joint[i].position) / 0.01));
-        speed_set = int(((Joint[i].commanded_velocity + speed_set) / 2));
-        stepper[i].setSpeed(speed_set);
-        stepper[i].runSpeed();
-      }
     }
   }
 
@@ -533,7 +605,8 @@ void Get_data()
           
           PAROL6.In1 = digitalRead(INPUT1);
           PAROL6.In2 = digitalRead(INPUT2);
-          PAROL6.Estop = digitalRead(ESTOP);
+          g_frame_received = true;  // estop-react: trama válida para el watchdog de comms
+          // El bit Estop de la trama lo fija sólo el supervisor (Safety_tick), normalizado.
           digitalWrite(OUTPUT1, PAROL6.commanded_OUT1);
           digitalWrite(OUTPUT2, PAROL6.commanded_OUT2);
           PAROL6.Out1 = PAROL6.commanded_OUT1;
@@ -832,7 +905,11 @@ void Pack_data()
   int Position_out[] = {Joint[0].position, Joint[1].position, Joint[2].position, Joint[3].position, Joint[4].position, Joint[5].position};                                                            // 18
   int Speed_out[] = {Joint[0].speed, Joint[1].speed, Joint[2].speed, Joint[3].speed, Joint[4].speed, Joint[5].speed};                                                                                 // 18
   bool Homed[] = {Joint[0].homed, Joint[1].homed, Joint[2].homed, Joint[3].homed, Joint[4].homed, Joint[5].homed, 1, 1};                                                                              // 1
-  bool IO_var[] = {PAROL6.In1, PAROL6.In2, PAROL6.Out1, PAROL6.Out2, PAROL6.Estop, 1, 1, 1};                                                                                                          // 1
+  // estop-react, bits 5..7 (1 = OK; en reposo siguen siendo 1,1,1 como en el firmware original):
+  //   traba limpia / re-home al día tras seta / sin prealarma térmica
+  uint8_t io_ok[3];
+  parol6::safety_pack(&g_safety, &g_safety_in, io_ok);
+  bool IO_var[] = {PAROL6.In1, PAROL6.In2, PAROL6.Out1, PAROL6.Out2, PAROL6.Estop, (bool)io_ok[0], (bool)io_ok[1], (bool)io_ok[2]};                                                                                                          // 1
   bool temp_error[] = {Joint[0].temperature_error, Joint[1].temperature_error, Joint[2].temperature_error, Joint[3].temperature_error, Joint[4].temperature_error, Joint[5].temperature_error, 1, 1}; // 1
   bool position_error[] = {Joint[0].position_error, Joint[1].position_error, Joint[2].position_error, Joint[3].position_error, Joint[4].position_error, Joint[5].position_error, 1, 1};               // 1
   unsigned int timing_data = PAROL6.time_between_commands;                                                                                                                                            // 2 byte
@@ -931,6 +1008,13 @@ void Pack_data()
 void reset_homing()
 {
   run_once = 0;
+  // estop-react: también las etapas internas por eje, para que un homing
+  // abortado por la seta vuelva a empezar desde cero.
+  for (int i = 0; i < 6; i++)
+  {
+    Joint[i].homing_stage_1 = 0;
+    Joint[i].homing_stage_2 = 0;
+  }
   joint123_stage1 = 0;
   joint123_stage2 = 0;
   joint123_stage3 = 0;
@@ -1417,5 +1501,6 @@ void Init_motor_drivers(int num)
 
 #endif
 
-  digitalWrite(Joint[num].SELECT, LOW);
+  digitalWrite(Joint[num].SELECT, HIGH);  // estop-react: CS inactivo entre transacciones
+                                           // (las lecturas SPI de temperatura van por eje)
 }
