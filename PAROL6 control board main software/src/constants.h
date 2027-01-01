@@ -29,4 +29,11 @@
 #define MOTOR5_MAX_CURRENT 1700 // Max 2000 but since the motors are enclosed reduce it
 #define MOTOR6_MAX_CURRENT 965 // Max 1000
 
+// ---- Rama estop-react ------------------------------------------------
+// Nivel del pin ESTOP (PB14) con el lazo de seta CERRADO. La API oficial
+// interpreta 1 = seta suelta. Verificar con medida en banco (O5).
+#define ESTOP_CLOSED_LEVEL HIGH
+// Versión embebida en el binario (cadena fw_version de main.cpp).
+#define FW_VERSION_STRING "PAROL6 estop-react/1.0.0"
+
 #endif
