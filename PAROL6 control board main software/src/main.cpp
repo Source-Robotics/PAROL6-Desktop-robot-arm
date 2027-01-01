@@ -153,8 +153,9 @@ static uint32_t g_last_thermal_ms = 0;   // última lectura SPI de temperatura
 static uint8_t g_thermal_joint = 0;      // eje en turno (uno cada 250 ms)
 static uint32_t g_last_vbus_ms = 0;
 static int g_vbus_mv = 24000;
-// Índice en driver[] de cada eje: driver[] = {SELECT1, SELECT6, SELECT5, SELECT4, SELECT2, SELECT3}
-static const uint8_t DRIVER_OF_JOINT[6] = {0, 4, 5, 3, 2, 1};
+// driver[] sigue el mismo orden que Joint[i].SELECT (motor_init.cpp: SELECT1,
+// SELECT6, SELECT5, SELECT4, SELECT2, SELECT3): driver[i] ES el chip del eje i.
+static const uint8_t DRIVER_OF_JOINT[6] = {0, 1, 2, 3, 4, 5};
 __attribute__((used)) static const char fw_version[] = FW_VERSION_STRING;
 
 void setup()
@@ -330,6 +331,9 @@ void Safety_tick()
     home_command = 0;                 // parada: el homing en curso se aborta (reset_homing al rearmar)
   if (g_safety_out.enable_accepted)
     reset_homing();
+  if (g_safety_out.clear_homed)  // traba post-seta: la API oficial verá «sin referenciar»
+    for (int i = 0; i < 6; i++)
+      Joint[i].homed = 0;
 
   // Aplica la velocidad decidida. Durante el homing mueven los steppers home_all().
   if (home_command != 1)
@@ -602,7 +606,7 @@ void Get_data()
           PAROL6.In1 = digitalRead(INPUT1);
           PAROL6.In2 = digitalRead(INPUT2);
           g_frame_received = true;  // estop-react: trama válida para el watchdog de comms
-          PAROL6.Estop = digitalRead(ESTOP);
+          // El bit Estop de la trama lo fija sólo el supervisor (Safety_tick), normalizado.
           digitalWrite(OUTPUT1, PAROL6.commanded_OUT1);
           digitalWrite(OUTPUT2, PAROL6.commanded_OUT2);
           PAROL6.Out1 = PAROL6.commanded_OUT1;
@@ -1004,6 +1008,13 @@ void Pack_data()
 void reset_homing()
 {
   run_once = 0;
+  // estop-react: también las etapas internas por eje, para que un homing
+  // abortado por la seta vuelva a empezar desde cero.
+  for (int i = 0; i < 6; i++)
+  {
+    Joint[i].homing_stage_1 = 0;
+    Joint[i].homing_stage_2 = 0;
+  }
   joint123_stage1 = 0;
   joint123_stage2 = 0;
   joint123_stage3 = 0;
@@ -1490,5 +1501,6 @@ void Init_motor_drivers(int num)
 
 #endif
 
-  digitalWrite(Joint[num].SELECT, LOW);
+  digitalWrite(Joint[num].SELECT, HIGH);  // estop-react: CS inactivo entre transacciones
+                                           // (las lecturas SPI de temperatura van por eje)
 }

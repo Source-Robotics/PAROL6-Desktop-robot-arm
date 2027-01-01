@@ -249,6 +249,12 @@ TEST(test_stop_ramp_or_instant) {
   tick(1151, false, CMD_IDLE);           // 50 ms: mitad
   CHECK(out.ramping);
   CHECK(out.applied_speed[0] == 1000);
+  // ENABLE en plena rampa (lazo ya cerrado y estable) NO se acepta
+  in.loop_closed = true;
+  tick(1105, false, CMD_IDLE);
+  tick(1156, true, CMD_ENABLE);
+  CHECK(!out.enable_accepted);
+  CHECK(out.ramping);
   tick(1200, false, CMD_IDLE);           // 99 ms
   CHECK(out.applied_speed[0] > 0);
   tick(1201, false, CMD_IDLE);           // 100 ms: v = 0
@@ -260,10 +266,6 @@ TEST(test_stop_ramp_or_instant) {
   CHECK(out.applied_speed[0] == 0);
   CHECK(stopped());
 #endif
-  // Durante la rampa no se acepta ENABLE
-  in.loop_closed = true;
-  tick(1205, true, CMD_ENABLE);
-  CHECK(!out.enable_accepted || !out.ramping);
 }
 
 // ---------- O8 · térmica TMC5160: prealarma por SPI, OT para ---------------
@@ -384,6 +386,125 @@ TEST(test_pack_preserves_idle_bits) {
   CHECK(b[1] == 0);                                // falta re-home
 }
 
+// ---------- R1 · la seta manda sobre cualquier otra traba y sobre la rampa ------
+TEST(test_estop_during_ramp_keeps_rehome) {
+  armed();
+  in.desired_speed[0] = 2000;
+  tick(1100, true, CMD_JOG);
+  tick(1601, false, CMD_JOG);          // watchdog: parada (rampa en modo 0)
+  CHECK(out.fault == FAULT_COMMS_WATCHDOG);
+  in.loop_closed = false;              // seta en plena parada / traba
+  tick(1610, false, CMD_IDLE);
+  CHECK(out.disabled);
+  CHECK(out.fault == FAULT_ESTOP_LOOP_OPEN);   // la seta es la causa dominante
+  CHECK(out.needs_home);                        // y exige re-home
+  CHECK(out.clear_homed);
+  CHECK(st.open_count == 1);
+  // Rearme tras cerrar y estabilizar: JOG sigue trabado hasta re-home
+  in.loop_closed = true;
+  tick(1700, false, CMD_IDLE);
+  tick(1800, true, CMD_ENABLE);
+  CHECK(!out.disabled);
+  CHECK(!out.clear_homed);                      // el pulso es de una sola vuelta
+  tick(1900, true, CMD_JOG);
+  CHECK(!out.run_jog);
+  CHECK(out.needs_home);
+}
+
+TEST(test_estop_over_prior_limit_latch) {
+  armed();
+  in.desired_speed[3] = 1000;
+  in.limit_hit[3] = true;
+  tick(1100, true, CMD_JOG);           // LIMIT de J4: traba 103
+  CHECK(out.fault == FAULT_LIMIT_IN_JOG);
+  CHECK(!out.needs_home);
+  in.loop_closed = false;              // el operador pisa la seta
+  tick(1200, false, CMD_IDLE);
+  CHECK(out.fault == FAULT_ESTOP_LOOP_OPEN);
+  CHECK(out.needs_home);               // ya hace falta re-home
+  in.loop_closed = true;
+  tick(1500, false, CMD_IDLE);         // 300 ms: seta de verdad (no glitch)
+  tick(1560, true, CMD_ENABLE);
+  tick(1600, true, CMD_JOG);
+  CHECK(!out.run_jog);                 // sin re-home no hay JOG
+}
+
+TEST(test_no_drive_during_ramp_keeps_rehome) {
+  armed();
+  in.desired_speed[0] = 2000;
+  tick(1100, true, CMD_JOG);
+  in.loop_closed = false;
+  tick(1101, false, CMD_IDLE);         // seta -> rampa (modo 0) o instantánea
+  in.loop_closed = true;
+  in.vbus_mv = 0;                      // y además se cae el 24V_MOT
+  tick(1700, false, CMD_IDLE);
+  tick(2201, false, CMD_IDLE);         // 500 ms confirmados
+  CHECK(out.no_drive);
+  CHECK(out.needs_home);
+  CHECK(out.disabled);
+}
+
+// ---------- R2 · LIMIT: se corta cada vuelta, aunque no lleguen tramas ---------
+TEST(test_limit_cuts_without_frames) {
+  armed();
+  in.desired_speed[3] = 1000;          // J4 hacia su LIMIT
+  tick(1100, true, CMD_JOG);           // última trama a 1100
+  CHECK(out.run_jog);
+  in.limit_hit[3] = true;              // pisa el LIMIT a 1105; el PC deja de enviar
+  tick(1105, false, CMD_JOG);
+  CHECK(!out.run_jog);
+  CHECK(out.disabled);
+  CHECK(out.fault == FAULT_LIMIT_IN_JOG);        // corte en la 1.ª vuelta, no a los 500 ms
+  tick(1105 + ESTOP_RAMP_MS + 1, false, CMD_IDLE);  // parada completa (rampa o instantánea)
+  CHECK(stopped());
+  // Un LIMIT pisado sin velocidad aplicada (p. ej. en reposo) no dispara nada
+  fresh(1000);
+  tick(1000, true, CMD_ENABLE);
+  in.limit_hit[0] = true;
+  tick(1100, false, CMD_IDLE);
+  CHECK(!out.disabled);
+  CHECK(out.fault == FAULT_NONE);
+}
+
+// ---------- R3 · opcode desconocido: fail-safe (v = 0) -------------------------
+TEST(test_unknown_opcode_stops) {
+  armed();
+  in.desired_speed[0] = 2000;
+  tick(1100, true, CMD_JOG);
+  CHECK(out.applied_speed[0] == 2000);
+  tick(1200, true, 42);                // opcode que el supervisor no conoce
+  CHECK(!out.run_jog);
+  CHECK(stopped());
+  CHECK(!out.disabled);                // parada, no traba: ENABLE no hace falta
+  CHECK(out.fault == FAULT_NONE);
+  tick(1300, true, CMD_JOG);
+  CHECK(out.run_jog);
+}
+
+// ---------- R4 · traba post-seta: el firmware retira `homed` a todos los ejes ---
+TEST(test_estop_clears_homed_pulse) {
+  armed();
+  tick(1100, false, CMD_IDLE);
+  CHECK(!out.clear_homed);
+  in.loop_closed = false;
+  tick(1200, false, CMD_IDLE);
+  CHECK(out.clear_homed);              // una vuelta: la pegue pone Joint[i].homed = 0
+  tick(1210, false, CMD_IDLE);
+  CHECK(!out.clear_homed);
+}
+
+// ---------- byte IO: el rescate (106) no es traba -----------------------------
+TEST(test_pack_rescue_is_not_a_latch) {
+  armed();
+  in.desired_speed[2] = 500;
+  tick(1100, true, CMD_RESCUE);
+  CHECK(out.fault == FAULT_RESCUE_ACTIVE);
+  uint8_t b[3];
+  safety_pack(&st, &in, b);
+  CHECK(b[0] == 1);                    // sin traba
+  CHECK(b[1] == 1);                    // re-home al día
+}
+
 int main() {
   RUN(test_open_loop_stops_and_latches);
   RUN(test_rearm_only_enable_with_loop_stable);
@@ -399,6 +520,13 @@ int main() {
   RUN(test_long_press_is_a_real_estop);
   RUN(test_rescue_mode);
   RUN(test_pack_preserves_idle_bits);
+  RUN(test_estop_during_ramp_keeps_rehome);
+  RUN(test_estop_over_prior_limit_latch);
+  RUN(test_no_drive_during_ramp_keeps_rehome);
+  RUN(test_limit_cuts_without_frames);
+  RUN(test_unknown_opcode_stops);
+  RUN(test_estop_clears_homed_pulse);
+  RUN(test_pack_rescue_is_not_a_latch);
   printf("\n%d OK, %d FALLA  (ESTOP_STOP_MODE=%d)\n", g_pass, g_fail, ESTOP_STOP_MODE);
   return g_fail ? 1 : 0;
 }

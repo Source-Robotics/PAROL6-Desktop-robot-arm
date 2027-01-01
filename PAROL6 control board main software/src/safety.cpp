@@ -12,8 +12,10 @@ void safety_init(SafetyState *st) {
   st->needs_home = false;
   st->home_clear_armed = false;
   st->stop_complete = true;
+  st->clear_homed_pending = false;
   st->ramping = false;
   st->no_drive = false;
+  st->no_drive_timing = false;
   st->fault = FAULT_NONE;
   for (int i = 0; i < ESTOP_JOINTS; i++) {
     st->applied_speed[i] = 0;
@@ -52,17 +54,20 @@ static void motion_granted(SafetyState *st) { st->stop_complete = false; }
 // Parada por causa de seguridad. La 1.ª causa manda: si ya está trabado con
 // una causa, no se sobreescribe; si está en rampa, la rampa sigue.
 static void trip(SafetyState *st, const SafetyInput *in, FaultCode cause) {
+  // La referencia de posición se pierde si el lazo se abre o falta la tensión
+  // del motor. Esto se aplica SIEMPRE, aunque haya otra traba o una rampa en
+  // curso, y la seta es la causa dominante (la rampa sigue su curso).
+  if (cause == FAULT_ESTOP_LOOP_OPEN || cause == FAULT_LOOP_CLOSED_NO_DRIVE) {
+    if (!st->needs_home) {         // pulso una sola vez por evento
+      st->needs_home = true;
+      st->clear_homed_pending = true;
+    }
+    st->home_clear_armed = false;
+    if (cause == FAULT_ESTOP_LOOP_OPEN) st->fault = FAULT_ESTOP_LOOP_OPEN;
+  }
   if (st->ramping) return;
   bool latched = st->disabled && st->fault != FAULT_NONE;
-  if (!latched) {
-    st->fault = cause;
-    // La posición de referencia puede haberse perdido sólo si el lazo se abrió
-    // o faltó la alimentación del motor.
-    if (cause == FAULT_ESTOP_LOOP_OPEN || cause == FAULT_LOOP_CLOSED_NO_DRIVE) {
-      st->needs_home = true;
-      st->home_clear_armed = false;
-    }
-  }
+  if (!latched) st->fault = cause;
   st->disabled = true;
   (void)in;
 #if ESTOP_STOP_MODE == 0
@@ -116,13 +121,16 @@ void safety_update(SafetyState *st, const SafetyInput *in, SafetyOutput *out) {
 
   // ---- 2. 24V_MOT ausente con el lazo cerrado -----------------------------
   if (in->loop_closed && in->vbus_mv < ESTOP_VBUS_MIN_MV) {
-    if (st->no_drive_since_ms == 0) st->no_drive_since_ms = in->now_ms;
+    if (!st->no_drive_timing) {
+      st->no_drive_timing = true;
+      st->no_drive_since_ms = in->now_ms;
+    }
     if (in->now_ms - st->no_drive_since_ms >= ESTOP_NO_DRIVE_CONFIRM_MS) {
       st->no_drive = true;
       trip(st, in, FAULT_LOOP_CLOSED_NO_DRIVE);
     }
   } else {
-    st->no_drive_since_ms = 0;
+    st->no_drive_timing = false;
     st->no_drive = false;
   }
 
@@ -141,6 +149,18 @@ void safety_update(SafetyState *st, const SafetyInput *in, SafetyOutput *out) {
     }
   }
 
+  // ---- 4b. LIMIT: corte cada vuelta, aunque no lleguen tramas --------------
+  // (durante el homing applied_speed es 0: los pasos los da home_all())
+  if (!st->ramping) {
+    for (int i = 0; i < ESTOP_JOINTS; i++) {
+      if (st->applied_speed[i] != 0 && in->limit_hit[i] &&
+          ((st->applied_speed[i] > 0) == (LIMIT_DIRECTION[i] > 0))) {
+        trip(st, in, FAULT_LIMIT_IN_JOG);
+        break;
+      }
+    }
+  }
+
   // ---- 5. Watchdog de comms: sin trama del PC durante movimiento ----------
   if (in->frame_received) st->last_frame_ms = in->now_ms;
   if (moving(in) && (in->now_ms - st->last_frame_ms) > ESTOP_COMMS_WATCHDOG_MS)
@@ -148,6 +168,8 @@ void safety_update(SafetyState *st, const SafetyInput *in, SafetyOutput *out) {
 
   // ---- 6. Órdenes del PC (sólo con trama) ---------------------------------
   out->enable_accepted = false;
+  out->clear_homed = st->clear_homed_pending;
+  st->clear_homed_pending = false;
   if (in->frame_received && in->command == CMD_DISABLE) {
     st->disabled = true;  // orden, no causa: ENABLE la deshace
     if (!st->ramping) stop_now(st);  // la rampa de parada sigue su curso
@@ -211,6 +233,7 @@ void safety_update(SafetyState *st, const SafetyInput *in, SafetyOutput *out) {
         if (st->fault == FAULT_RESCUE_ACTIVE) st->fault = FAULT_NONE;
         break;
       default:
+        stop_now(st);  // orden no comprendida: v = 0 (fail-safe)
         break;
     }
   }
@@ -234,7 +257,8 @@ void safety_update(SafetyState *st, const SafetyInput *in, SafetyOutput *out) {
 
 void safety_pack(const SafetyState *st, const SafetyInput *in, uint8_t *io_ok3) {
   // 1 = OK (conserva el 1,1,1 de reposo del firmware original en bits 5..7)
-  io_ok3[0] = (st->fault == FAULT_NONE && !st->disabled) ? 1 : 0;  // traba limpia
+  // Traba limpia: el rescate (106) es un estado, no una traba
+  io_ok3[0] = ((st->fault == FAULT_NONE || st->fault == FAULT_RESCUE_ACTIVE) && !st->disabled) ? 1 : 0;
   io_ok3[1] = st->needs_home ? 0 : 1;                             // re-home al día
   io_ok3[2] = in->any_prewarn ? 0 : 1;                            // sin prealarma térmica
 }

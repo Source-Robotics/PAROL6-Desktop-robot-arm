@@ -10,7 +10,7 @@ bash test/run_tests.sh        # desde la raíz del proyecto PlatformIO
 
 Compila dos veces —parada con rampa (`ESTOP_STOP_MODE=0`, por defecto) y parada
 instantánea (`ESTOP_STOP_MODE=1`)— con `-Wall -Wextra -Werror` y ejecuta
-`test/test_safety.cpp`. Resultado esperado: `129 OK, 0 FALLA` y `124 OK, 0 FALLA`.
+`test/test_safety.cpp`. Resultado esperado: `174 OK, 0 FALLA` y `167 OK, 0 FALLA`.
 
 La pegue con el hardware está en `main.cpp` → `Safety_tick()`: lee pines/ADC/SPI,
 rellena `parol6::SafetyInput`, llama a `safety_update()` y aplica `applied_speed`.
@@ -30,7 +30,11 @@ rellena `parol6::SafetyInput`, llama a `safety_update()` y aplica `applied_speed
 | `test_loop_closed_without_drive_blocks` | 8 · lazo cerrado con 24V_MOT ausente → bloqueo, sin rearme sin tensión |
 | `test_short_opening_is_flagged_intermittent` / `..._long_press...` | 8 · apertura < 50 ms = lazo intermitente (código 107); seta de verdad = 101 |
 | `test_rescue_mode` | 9 · un eje cada vez, tope de velocidad, corte por LIMIT, sin re-home, nunca homing |
-| `test_pack_preserves_idle_bits` | bytes de respuesta: en reposo 1,1,1 como el firmware original |
+| `test_pack_preserves_idle_bits` / `test_pack_rescue_is_not_a_latch` | bytes de respuesta: en reposo 1,1,1 como el firmware original; el rescate (106) no es traba |
+| `test_estop_during_ramp_keeps_rehome`, `test_estop_over_prior_limit_latch`, `test_no_drive_during_ramp_keeps_rehome` | la seta manda: con otra traba puesta o en plena rampa, causa 101 y re-home obligatorio |
+| `test_limit_cuts_without_frames` | 3 · el LIMIT se corta cada vuelta, aunque no lleguen tramas |
+| `test_unknown_opcode_stops` | opcode no comprendido → v = 0 (fail-safe) |
+| `test_estop_clears_homed_pulse` | la pegue retira `homed` a los 6 ejes: la API oficial verá «sin referenciar» y mandará HOME |
 
 ## Decisión sobre «el simulador del repo»
 

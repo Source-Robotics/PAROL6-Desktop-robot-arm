@@ -22,6 +22,10 @@
 //    (ESTOP_STOP_MODE). Decide P-BSC-4 en banco.
 //  - Modo rescate (160): un eje cada vez, tope de velocidad, corte por LIMIT,
 //    sin exigir re-home, nunca dispara homing.
+//  - La seta manda: si el lazo se abre con otra traba puesta o en plena rampa,
+//    la causa pasa a 101 y la traba de re-home se activa igualmente. El código
+//    107 (intermitente) sólo se deriva de una apertura cuyo código era 101.
+//  - Opcode desconocido -> v = 0 (fail-safe), sin traba.
 
 #ifndef PAROL6_SAFETY_H
 #define PAROL6_SAFETY_H
@@ -113,6 +117,7 @@ struct SafetyOutput {
   bool prewarn;                       // prealarma térmica (bit 7 del byte IO)
   bool no_drive;                      // 24V_MOT ausente confirmado
   bool enable_accepted;               // ENABLE (101) aceptado en esta vuelta
+  bool clear_homed;                   // pulso: la pegue pone Joint[i].homed = 0 en los 6 ejes
   FaultCode fault;                    // byte 42 de la respuesta
   int32_t applied_speed[ESTOP_JOINTS];  // velocidad a aplicar a los steppers
 };
@@ -122,6 +127,8 @@ struct SafetyState {
   bool needs_home;
   bool home_clear_armed;   // ha empezado un homing DESPUÉS de la traba (all_homed pasó a false)
   bool stop_complete;      // el supervisor ya ordenó v = 0: no se re-arranca la rampa
+  bool clear_homed_pending;  // hay que retirar `homed` (una vuelta)
+  bool no_drive_timing;      // se está cronometrando la caída del 24 V
   bool ramping;
   bool no_drive;
   FaultCode fault;
